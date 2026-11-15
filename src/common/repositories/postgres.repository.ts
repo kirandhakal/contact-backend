@@ -346,8 +346,9 @@ export class PostgresStore implements Store {
       const existing = await client.query("select id from admin_users where email=$1", [input.email]);
       if (existing.rowCount) {
         await client.query(
-          `insert into auth_challenges(id,purpose,email,otp_hash,expires_at,resend_available_at,max_attempts)
-           values($1,'signup',$2,$3,$4,$5,$6)`,
+          `with challenge as (insert into auth_challenges(id,purpose,email,expires_at,resend_available_at,max_attempts)
+           values($1,'signup',$2,$4,$5,$6) returning id)
+         insert into auth_otps(challenge_id,otp_hash) select id,$3 from challenge`,
           [input.challengeId, input.email, input.otpHash, input.expiresAt, input.resendAvailableAt, input.maxAttempts]
         );
         await client.query("commit");
@@ -375,8 +376,9 @@ export class PostgresStore implements Store {
       }
 
       await client.query(
-        `insert into auth_challenges(id,purpose,email,pending_signup_id,otp_hash,expires_at,resend_available_at,max_attempts)
-         values($1,'signup',$2,$3,$4,$5,$6,$7)`,
+        `with challenge as (insert into auth_challenges(id,purpose,email,pending_signup_id,expires_at,resend_available_at,max_attempts)
+         values($1,'signup',$2,$3,$5,$6,$7) returning id)
+         insert into auth_otps(challenge_id,otp_hash) select id,$4 from challenge`,
         [input.challengeId, input.email, pendingId, input.otpHash, input.expiresAt, input.resendAvailableAt, input.maxAttempts]
       );
       await client.query("commit");
@@ -407,8 +409,9 @@ export class PostgresStore implements Store {
       const admin = await client.query("select id from admin_users where email=$1 and role='tenant'", [input.email]);
       const adminId = admin.rowCount ? admin.rows[0].id as string : null;
       await client.query(
-        `insert into auth_challenges(id,purpose,email,admin_id,otp_hash,expires_at,resend_available_at,max_attempts)
-         values($1,'password_reset',$2,$3,$4,$5,$6,$7)`,
+        `with challenge as (insert into auth_challenges(id,purpose,email,admin_id,expires_at,resend_available_at,max_attempts)
+         values($1,'password_reset',$2,$3,$5,$6,$7) returning id)
+         insert into auth_otps(challenge_id,otp_hash) select id,$4 from challenge`,
         [input.challengeId, input.email, adminId, input.otpHash, input.expiresAt, input.resendAvailableAt, input.maxAttempts]
       );
       await client.query("commit");
@@ -461,8 +464,9 @@ export class PostgresStore implements Store {
         shouldSend = Boolean(admin.rowCount);
       }
       await client.query(
-        `update auth_challenges set otp_hash=$2,expires_at=$3,resend_available_at=$4,attempts=0,locked_until=null
-         where id=$1`,
+        `with updated as (update auth_challenges set expires_at=$3,resend_available_at=$4,attempts=0,locked_until=null
+         where id=$1 returning id)
+         update auth_otps set otp_hash=$2 from updated where challenge_id=updated.id`,
         [row.id, input.otpHash, input.expiresAt, input.resendAvailableAt]
       );
       await client.query("commit");
@@ -478,9 +482,9 @@ export class PostgresStore implements Store {
     try {
       await client.query("begin");
       const result = await client.query(
-        `select c.*, p.workspace_name, p.password_hash, p.phone, p.expires_at as pending_expires_at,
+        `select c.*, o.otp_hash, p.workspace_name, p.password_hash, p.phone, p.expires_at as pending_expires_at,
                 p.terms_version, p.privacy_version, p.accepted_ip, p.accepted_user_agent, p.accepted_at
-         from auth_challenges c left join pending_signups p on p.id=c.pending_signup_id
+         from auth_challenges c join auth_otps o on o.challenge_id=c.id left join pending_signups p on p.id=c.pending_signup_id
          where c.id=$1 and c.purpose='signup' for update of c`,
         [input.challengeId]
       );
@@ -531,7 +535,7 @@ export class PostgresStore implements Store {
     const client = await this.pool.connect();
     try {
       await client.query("begin");
-      const result = await client.query("select * from auth_challenges where id=$1 and purpose='password_reset' for update", [input.challengeId]);
+      const result = await client.query("select c.*, o.otp_hash from auth_challenges c join auth_otps o on o.challenge_id=c.id where c.id=$1 and c.purpose='password_reset' for update of c", [input.challengeId]);
       if (!result.rowCount) { await client.query("rollback"); return { status: "not_found", attemptsRemaining: 0, retryAfterSeconds: 0 }; }
       const row = result.rows[0];
       const check = await this.checkChallengeForVerification(client, row, input.now);

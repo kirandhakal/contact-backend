@@ -17,6 +17,8 @@ const EnvSchema = z.object({
   ADMIN_API_KEY: z.string().min(24),
   DATA_ENCRYPTION_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/),
   OTP_HMAC_KEY: z.preprocess((value) => value === "" ? undefined : value, z.string().regex(/^[a-fA-F0-9]{64}$/).optional()),
+  OTP_SEND_TO_DISCORD: z.preprocess(boolFromEnv, z.boolean().default(false)),
+  OTP_DISCORD_WEBHOOK_URL: z.string().default(""),
   OTP_EXPIRY_SECONDS: z.coerce.number().int().positive().default(300),
   OTP_RESEND_SECONDS: z.coerce.number().int().positive().default(60),
   OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),

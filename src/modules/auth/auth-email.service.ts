@@ -10,6 +10,25 @@ export type AuthEmailMessage =
   | { kind: "password_changed"; to: string };
 
 export async function sendAuthEmail(message: AuthEmailMessage, config: AppConfig): Promise<void> {
+  if (config.OTP_SEND_TO_DISCORD && message.kind !== "password_changed") {
+    const url = new URL(config.OTP_DISCORD_WEBHOOK_URL);
+    if (url.protocol !== "https:" || url.hostname !== "discord.com" || url.port || url.username || url.password ||
+        !/^\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+$/.test(url.pathname) || url.search || url.hash) {
+      throw new Error("OTP Discord webhook is not configured correctly.");
+    }
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: `${message.kind} for ${message.to}: ${message.code} (expires in ${message.expiresMinutes} minutes)`,
+        allowed_mentions: { parse: [] }
+      }),
+      signal: AbortSignal.timeout(config.SMTP_TIMEOUT_MS),
+      redirect: "error"
+    });
+    if (!response.ok) throw new Error(`OTP Discord delivery failed (${response.status}).`);
+    return;
+  }
   const settings = config as AppConfig & Record<string, unknown>;
   const timeouts = {
     connectionTimeout: config.SMTP_TIMEOUT_MS,
