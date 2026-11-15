@@ -1,7 +1,7 @@
-import { migrateDatabase } from "./db/migrate.js";
-import { getConfig } from "./config.js";
+import { migrateDatabase } from "./config/migrate.js";
+import { getConfig } from "./config/env.js";
 import { buildApp } from "./app.js";
-import { PostgresStore } from "./db/postgres-store.js";
+import { PostgresStore } from "./common/repositories/postgres.repository.js";
 
 const config = getConfig();
 const store = new PostgresStore(config.DATABASE_URL, config.DATA_ENCRYPTION_KEY);
