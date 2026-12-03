@@ -59,7 +59,7 @@ docker run --rm \
   --network "$NETWORK" \
   --env-file .env.docker \
   "$IMAGE" \
-  node dist/db/migrate.js
+  node dist/config/migrate.js
 
 echo "Starting API and worker"
 docker rm -f "$APP_CONTAINER" "$WORKER_CONTAINER" >/dev/null 2>&1 || true
@@ -75,7 +75,7 @@ docker run -d \
   --network "$NETWORK" \
   --env-file .env.docker \
   "$IMAGE" \
-  node dist/worker.js >/dev/null
+  node dist/jobs/email.worker.js >/dev/null
 
 echo "Waiting for API readiness"
 for i in $(seq 1 30); do

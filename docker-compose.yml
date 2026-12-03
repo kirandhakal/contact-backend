@@ -32,7 +32,7 @@ services:
     env_file:
       - .env.docker
 
-    command: ["node", "dist/worker.js"]
+    command: ["node", "dist/jobs/email.worker.js"]
 
     networks:
       - shared-postgres

@@ -6,12 +6,12 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
-    "worker": "tsx src/worker.ts",
-    "migrate": "tsx src/db/migrate.ts",
-    "seed:admin": "tsx src/db/seed-admin.ts",
+    "worker": "tsx src/jobs/email.worker.ts",
+    "migrate": "tsx src/config/migrate.ts",
+    "seed:admin": "tsx src/config/seed-admin.ts",
     "docker:up": "docker compose --env-file .env.docker up -d --build",
-    "docker:seed:admin": "docker compose --env-file .env.docker run --rm app node dist/db/seed-admin.js",
-    "docker:migrate": "docker compose --env-file .env.docker run --rm app node dist/db/migrate.js",
+    "docker:seed:admin": "docker compose --env-file .env.docker run --rm app node dist/config/seed-admin.js",
+    "docker:migrate": "docker compose --env-file .env.docker run --rm app node dist/config/migrate.js",
     "docker:logs": "docker compose --env-file .env.docker logs -f app worker",
     "docker:down": "docker compose --env-file .env.docker down",
     "docker:local": "bash scripts/docker-local.sh",
@@ -20,7 +20,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "migrate:status": "tsx src/db/migrate.ts --status"
+    "migrate:status": "tsx src/config/migrate.ts --status"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",
