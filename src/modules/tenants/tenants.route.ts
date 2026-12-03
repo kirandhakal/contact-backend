@@ -78,10 +78,11 @@ app.post("/v1/admin/tenants", async (request, reply) => {
     if (!actor) return problem(reply, 401, "Unauthorized", "Sign in required.");
     if (actor.id !== "service-key" && !sameOrigin(request)) return problem(reply, 403, "Forbidden", "Invalid origin.");
     if (actor.role === "tenant") return problem(reply, 403, "Forbidden", "Tenant management requires a super or sudo admin.");
-    const parsed = z.object({ name: z.string().trim().min(1).max(200).transform(tenantSlug).pipe(z.string().min(1).max(200)), email: z.string().trim().email().max(254).transform(v => v.toLowerCase()), password: z.string().min(8).max(256) }).safeParse(request.body);
-    if (!parsed.success) return problem(reply, 422, "Invalid tenant", "Name, valid email, and an 8–256 character password are required.");
+    const allowance = z.number().int().min(1).max(2147483647).optional();
+    const parsed = z.object({ limits: z.object({ maxDailySubmissions: allowance, maxTotalSubmissions: allowance, maxForms: allowance, maxOriginsPerForm: allowance }).optional(), name: z.string().trim().min(1).max(200).transform(tenantSlug).pipe(z.string().min(1).max(200)), email: z.string().trim().email().max(254).transform(v => v.toLowerCase()), password: z.string().min(8).max(256) }).safeParse(request.body);
+    if (!parsed.success) return problem(reply, 422, "Invalid tenant", "Check the workspace name, owner email, password, and positive whole-number limits.");
     try {
-      const account = await store.createSiteAccount(parsed.data.name, parsed.data.email, await hashPassword(parsed.data.password));
+      const account = await store.createSiteAccount(parsed.data.name, parsed.data.email, await hashPassword(parsed.data.password), parsed.data.limits);
       return reply.code(201).send({ ...account, name: parsed.data.name, email: parsed.data.email });
     } catch (error) {
       if (typeof error === "object" && error && "code" in error && error.code === "23505") return problem(reply, 409, "Conflict", "This email already has an account.");

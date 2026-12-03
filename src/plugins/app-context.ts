@@ -156,6 +156,8 @@ const validateCreateForm = createFormAjv.compile({
     successMessage: { type: "string", minLength: 1, maxLength: 500 },
     honeypotField: { type: "string", minLength: 1, maxLength: 80 },
     schema: { type: "object" },
+    maxDailySubmissions: { type: ["integer", "null"], minimum: 1, maximum: 2147483647 },
+    maxTotalSubmissions: { type: ["integer", "null"], minimum: 1, maximum: 2147483647 },
     uploadConfig: {
       type: "object",
       additionalProperties: false,

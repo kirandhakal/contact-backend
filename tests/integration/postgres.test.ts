@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { readFile, readdir } from "node:fs/promises";
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import pg from "pg";
 import { buildApp } from "../../src/app.js";
@@ -20,7 +19,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("PostgreSQL management integrati
     await setup.query(`create schema ${schema}`); await setup.end();
     url.searchParams.set("options", `-c search_path=${schema}`);
     pool = new pg.Pool({ connectionString: url.toString() }); store = new PostgresStore(url.toString(), "b".repeat(64));
-    for (let pass = 0; pass < 2; pass++) for (const file of (await readdir(new URL("../migrations/", import.meta.url))).filter(f => f.endsWith(".sql")).sort()) await pool.query(await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8"));
+    await migrateDatabase(url.toString());
+    await migrateDatabase(url.toString());
     tenantId = (await store.createSiteAccount("SQL studio", `${schema}@example.com`, await hashPassword("original-password"))).tenantId;
     key = `cf_${randomUUID()}`;
     const form = await store.createForm({ tenantName: "SQL studio", tenantId, name: "Popular form", allowedOrigins: ["https://example.com"], schema: { type: "object" } }, key);
@@ -29,6 +29,22 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("PostgreSQL management integrati
   });
   afterAll(async () => {
     await store?.close(); if (pool) { await pool.query(`drop schema ${schema} cascade`); await pool.end(); }
+  });
+  it("enforces form and tenant caps across concurrent writes and permits idempotent retries", async () => {
+    const { tenantId } = await store.createSiteAccount("Limited workspace", `${schema}-limits@example.com`, "unused", { maxDailySubmissions: 2 });
+    const form = await store.createForm({ tenantId, tenantName: "Limited workspace", name: "Limited form", schema: {}, allowedOrigins: ["https://example.com"], maxDailySubmissions: 1 }, randomUUID());
+    const send = (idempotencyKey: string) => store.createSubmission({ form, payload: {}, status: "accepted", sourceIpHash: "test", accessTokenHash: "test", expiresAt: new Date(Date.now() + 86400000), idempotencyKey });
+    const keys = [randomUUID(), randomUUID()];
+    const results = await Promise.allSettled(keys.map(send));
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.find(result => result.status === "rejected")).toMatchObject({ reason: { statusCode: 429 } });
+    expect((await send(keys[results.findIndex(result => result.status === "fulfilled")])).duplicate).toBe(true);
+    await store.updateForm(form.publicKey, { maxDailySubmissions: null, maxTotalSubmissions: 1 });
+    await expect(send(randomUUID())).rejects.toMatchObject({ statusCode: 429 });
+    await store.updateForm(form.publicKey, { maxTotalSubmissions: null });
+    await send(randomUUID());
+    await expect(send(randomUUID())).rejects.toMatchObject({ statusCode: 429 });
+    await pool.query("delete from tenants where id=$1", [tenantId]);
   });
   it("stores website messages separately and deduplicates concurrent retries", async () => {
     const input = { name: "Website visitor", email: "visitor@example.com", message: "Help with the service please." };
@@ -67,6 +83,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("PostgreSQL management integrati
     const credentials = { email, password: "signup-test-password", portal: "tenant" };
     try {
       await pool.query(`DROP TABLE ${schema}.login_lockouts`);
+      await pool.query("delete from schema_migrations where filename=$1", ["006_login_lockouts.sql"]);
       const signup = await app.inject({ method: "POST", url: "/v1/auth/signup", headers, payload: { workspaceName: "Café & Company", email, password: credentials.password } });
       expect(signup.statusCode).toBe(202);
       const code = messages.find(message => message.to === email && message.kind === "signup_code");

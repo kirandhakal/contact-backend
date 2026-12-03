@@ -77,7 +77,8 @@ app.post<{ Params: { publicKey: string } }>("/v1/forms/:publicKey/submissions", 
     if (!allowsOrigin(request.headers.origin, form.allowedOrigins)) {
       return problem(reply, 403, "Forbidden", "Origin is not allowed for this form.");
     }
-    const usage = await store.getTenantLimits(form.tenantId);
+    const idempotencyKey = firstHeader(request.headers["idempotency-key"]);
+    const usage = idempotencyKey ? null : await store.getTenantLimits(form.tenantId);
     if (usage && (usage.totalSubmissions >= usage.maxTotalSubmissions || usage.dailySubmissions >= usage.maxDailySubmissions)) {
       return problem(reply, 429, "Submission limit reached", "This workspace has reached its submission allowance.");
     }
@@ -90,7 +91,6 @@ app.post<{ Params: { publicKey: string } }>("/v1/forms/:publicKey/submissions", 
       return problem(reply, 429, "Rate limit exceeded", "Too many submissions for this form.");
     }
 
-    const idempotencyKey = firstHeader(request.headers["idempotency-key"]);
     if (idempotencyKey && !isValidIdempotencyKey(idempotencyKey)) {
       return problem(reply, 400, "Malformed request", "Invalid idempotency key.");
     }

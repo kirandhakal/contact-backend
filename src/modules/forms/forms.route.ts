@@ -186,7 +186,13 @@ app.patch<{ Params: { publicKey: string } }>("/v1/admin/forms/:publicKey", async
       return problem(reply, 404, "Not found", "Form not found.");
     }
     if (!assertPlainObject(request.body)) return problem(reply, 400, "Invalid request", "Form changes are required.");
-    const changes: Partial<Pick<CreateFormInput, "name" | "allowedOrigins" | "successMessage" | "schema" | "destinations" | "uploadConfig">> & { status?: "active" | "disabled" } = {};
+    const changes: Partial<Pick<CreateFormInput, "name" | "allowedOrigins" | "successMessage" | "schema" | "destinations" | "uploadConfig" | "maxDailySubmissions" | "maxTotalSubmissions">> & { status?: "active" | "disabled" } = {};
+    for (const key of ["maxDailySubmissions", "maxTotalSubmissions"] as const) {
+      if (request.body[key] === undefined) continue;
+      const limit = z.number().int().min(1).max(2147483647).nullable().safeParse(request.body[key]);
+      if (!limit.success) return problem(reply, 422, "Invalid limit", "Submission limits must be positive whole numbers.");
+      changes[key] = limit.data;
+    }
     if (request.body.status !== undefined) {
       if (!["active", "disabled"].includes(String(request.body.status))) return problem(reply, 422, "Invalid request", "Status must be active or disabled.");
       changes.status = request.body.status as "active" | "disabled";

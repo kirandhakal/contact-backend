@@ -50,6 +50,8 @@ function mapForm(row: pg.QueryResultRow): FormRecord {
     honeypotField: row.honeypot_field,
     version: Number(row.version),
     schema: row.schema,
+    maxDailySubmissions: row.max_daily_submissions,
+    maxTotalSubmissions: row.max_total_submissions,
     uploadConfig: normalizeUploadConfig(row.upload_config)
   };
 }
@@ -286,11 +288,18 @@ export class PostgresStore implements Store {
     }
   }
 
-  async createSiteAccount(tenantName: string, email: string, passwordHash: string): Promise<{ tenantId: string }> {
+  async createSiteAccount(tenantName: string, email: string, passwordHash: string, limits?: Partial<TenantLimits>): Promise<{ tenantId: string }> {
     const client = await this.pool.connect();
     try {
       await client.query("begin");
       const tenant = await client.query("insert into tenants(name) values($1) returning id", [tenantSlug(tenantName)]);
+      if (limits) {
+        await client.query(
+          `update tenants set max_forms=coalesce($2,max_forms), max_origins_per_form=coalesce($3,max_origins_per_form),
+            max_daily_submissions=coalesce($4,max_daily_submissions), max_total_submissions=coalesce($5,max_total_submissions) where id=$1`,
+          [tenant.rows[0].id, limits.maxForms, limits.maxOriginsPerForm, limits.maxDailySubmissions, limits.maxTotalSubmissions]
+        );
+      }
       await client.query(
         "insert into admin_users(email, password_hash, role, tenant_id) values($1, $2, 'tenant', $3)",
         [email, passwordHash, tenant.rows[0].id]
@@ -640,12 +649,21 @@ export class PostgresStore implements Store {
     try {
       await client.query("begin");
       const tenant = input.tenantId
-        ? await client.query("select id from tenants where id = $1", [input.tenantId])
-        : await client.query("insert into tenants(name) values($1) returning id", [tenantSlug(input.tenantName)]);
+        ? await client.query("select id, max_forms, max_origins_per_form from tenants where id = $1 for update", [input.tenantId])
+        : await client.query("insert into tenants(name) values($1) returning id, max_forms, max_origins_per_form", [tenantSlug(input.tenantName)]);
       if (!tenant.rowCount) throw new Error("Tenant not found");
+      if (input.allowedOrigins.length > tenant.rows[0].max_origins_per_form) {
+        throw Object.assign(new Error("Workspace CORS origin allowance reached."), { statusCode: 422 });
+      }
+      if (input.tenantId) {
+        const count = await client.query("select count(*) from forms where tenant_id=$1", [input.tenantId]);
+        if (Number(count.rows[0].count) >= tenant.rows[0].max_forms) {
+          throw Object.assign(new Error("Workspace form allowance reached."), { statusCode: 422 });
+        }
+      }
       const form = await client.query(
-        `insert into forms(tenant_id, public_key, name, allowed_origins, success_message, honeypot_field, upload_config)
-         values($1, $2, $3, $4, $5, $6, $7)
+        `insert into forms(tenant_id, public_key, name, allowed_origins, success_message, honeypot_field, upload_config, max_daily_submissions, max_total_submissions)
+         values($1, $2, $3, $4, $5, $6, $7, $8, $9)
          returning *`,
         [
           tenant.rows[0].id,
@@ -654,7 +672,7 @@ export class PostgresStore implements Store {
           input.allowedOrigins,
           input.successMessage ?? "Thank you. We received your message.",
           input.honeypotField ?? "_website",
-          normalizeUploadConfig(input.uploadConfig)
+          normalizeUploadConfig(input.uploadConfig), input.maxDailySubmissions ?? null, input.maxTotalSubmissions ?? null
         ]
       );
       await client.query("insert into form_versions(form_id, version, schema) values($1, 1, $2)", [
@@ -707,7 +725,7 @@ export class PostgresStore implements Store {
     return result.rows.map(row => mapDestination(row, this.encryptionKey));
   }
 
-  async updateForm(publicKey: string, input: Partial<Pick<CreateFormInput, "name" | "allowedOrigins" | "successMessage" | "schema" | "destinations" | "uploadConfig">> & { status?: "active" | "disabled" }): Promise<FormRecord | null> {
+  async updateForm(publicKey: string, input: Partial<Pick<CreateFormInput, "name" | "allowedOrigins" | "successMessage" | "schema" | "destinations" | "uploadConfig" | "maxDailySubmissions" | "maxTotalSubmissions">> & { status?: "active" | "disabled" }): Promise<FormRecord | null> {
     const name = input.name === undefined ? null : formSlug(input.name);
     if (input.name !== undefined && (!name || name.length > 200)) throw Object.assign(new Error("Invalid form name"), { code: "22P02" });
     const client = await this.pool.connect();
@@ -717,9 +735,12 @@ export class PostgresStore implements Store {
         `update forms set
           name = coalesce($2, name), allowed_origins = coalesce($3, allowed_origins),
           success_message = coalesce($4, success_message), status = coalesce($5, status),
-          upload_config = case when $6::jsonb is null then upload_config else $6::jsonb end
+          upload_config = case when $6::jsonb is null then upload_config else $6::jsonb end,
+          max_daily_submissions = case when $7 then $8::int else max_daily_submissions end,
+          max_total_submissions = case when $9 then $10::int else max_total_submissions end
          where public_key = $1 returning *`,
-        [publicKey, name, input.allowedOrigins ?? null, input.successMessage ?? null, input.status ?? null, input.uploadConfig === undefined ? null : JSON.stringify(normalizeUploadConfig(input.uploadConfig))]
+        [publicKey, name, input.allowedOrigins ?? null, input.successMessage ?? null, input.status ?? null, input.uploadConfig === undefined ? null : JSON.stringify(normalizeUploadConfig(input.uploadConfig)),
+          input.maxDailySubmissions !== undefined, input.maxDailySubmissions ?? null, input.maxTotalSubmissions !== undefined, input.maxTotalSubmissions ?? null]
       );
       if (!updated.rowCount) { await client.query("rollback"); return null; }
       if (input.destinations !== undefined) {
@@ -774,6 +795,23 @@ export class PostgresStore implements Store {
           await client.query("commit");
           return { submission: mapSubmission(existing.rows[0]), duplicate: true };
         }
+      }
+
+      // Serialize admissions across this workspace so concurrent forms share the tenant allowance.
+      const tenant = await client.query("select max_daily_submissions, max_total_submissions from tenants where id=$1 for update", [args.form.tenantId]);
+      const form = await client.query("select max_daily_submissions, max_total_submissions from forms where id=$1 for share", [args.form.id]);
+      const usage = await client.query(
+        `select count(*) as total, count(*) filter (where created_at >= date_trunc('day', now())) as daily,
+          count(*) filter (where form_id=$2) as form_total,
+          count(*) filter (where form_id=$2 and created_at >= date_trunc('day', now())) as form_daily
+         from submissions where tenant_id=$1 and status <> 'deleted'`, [args.form.tenantId, args.form.id]
+      );
+      const counts = usage.rows[0];
+      const caps = form.rows[0];
+      if (Number(counts.total) >= tenant.rows[0].max_total_submissions || Number(counts.daily) >= tenant.rows[0].max_daily_submissions ||
+          (caps.max_total_submissions !== null && Number(counts.form_total) >= caps.max_total_submissions) ||
+          (caps.max_daily_submissions !== null && Number(counts.form_daily) >= caps.max_daily_submissions)) {
+        throw Object.assign(new Error("Submission allowance reached."), { statusCode: 429 });
       }
 
       // Upload references are resolved inside the same transaction as the
@@ -942,7 +980,7 @@ export class PostgresStore implements Store {
       if (query.from) dates.push(`s.created_at >= ${bind(query.from)}::timestamptz`);
       if (query.to) dates.push(`s.created_at <= ${bind(query.to)}::timestamptz`);
       source = `select f.id, f.created_at, f.name, stats.total as usage,
-        jsonb_build_object('publicKey',f.public_key,'tenantId',f.tenant_id,'tenantName',t.name,'name',f.name,'status',f.status,'allowedOrigins',f.allowed_origins,'submissionCount',stats.total,'acceptedCount',stats.accepted,'spamCount',stats.spam,'lastSubmittedAt',stats.last_at,'schema',v.schema,'successMessage',f.success_message,'honeypotField',f.honeypot_field,'uploadConfig',coalesce(f.upload_config,'{}'::jsonb)) as item
+        jsonb_build_object('publicKey',f.public_key,'tenantId',f.tenant_id,'tenantName',t.name,'name',f.name,'status',f.status,'allowedOrigins',f.allowed_origins,'submissionCount',stats.total,'acceptedCount',stats.accepted,'spamCount',stats.spam,'lastSubmittedAt',stats.last_at,'schema',v.schema,'successMessage',f.success_message,'honeypotField',f.honeypot_field,'maxDailySubmissions',f.max_daily_submissions,'maxTotalSubmissions',f.max_total_submissions,'uploadConfig',coalesce(f.upload_config,'{}'::jsonb)) as item
         from forms f join tenants t on t.id=f.tenant_id
         join lateral (select schema from form_versions where form_id=f.id order by version desc limit 1) v on true
         cross join lateral (select count(*)::int total, count(*) filter(where s.status='accepted')::int accepted, count(*) filter(where s.status='spam')::int spam, max(s.created_at) last_at from submissions s where ${dates.join(" and ")}) stats
