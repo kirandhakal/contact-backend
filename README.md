@@ -11,6 +11,7 @@ cp .env.example .env
 docker compose up -d postgres
 npm install
 npm run migrate
+npm run migrate:status
 npm run dev
 ```
 
@@ -30,6 +31,66 @@ npm audit --omit=dev
 ```
 
 See [UNIVERSAL_CONTACT_FORM_BACKEND.md](./UNIVERSAL_CONTACT_FORM_BACKEND.md) for the full API contract and operational notes.
+
+### Migration history
+
+Applied migrations are recorded in the `schema_migrations` table with their
+checksum, timestamp, and duration. The runner skips files that already ran and
+refuses to continue if an applied file was edited afterwards. Show the status
+table with:
+
+```bash
+npm run migrate:status
+```
+
+`pending` means the file has not run yet; `changed` means its checksum no longer
+matches the recorded run and needs a new migration instead.
+
+### Deployment smoke test
+
+The deployment workflow runs `node scripts/smoke-signup.mjs` inside the app
+container after readiness succeeds. It posts an empty signup payload, requires a
+`422 Invalid request` response, and checks the database for newly created tenant,
+admin, pending-signup, challenge, or auth-rate-limit records. Run it manually with:
+
+```sh
+docker compose --env-file .env.docker exec -T app node scripts/smoke-signup.mjs
+```
+
+### Worker leases, shutdown, and delivery semantics
+
+Workers claim jobs with PostgreSQL `FOR UPDATE SKIP LOCKED` and store a unique
+worker identity, lease token, and lease expiry. While a delivery is running the
+lease is renewed; if a worker crashes, another worker can reclaim the job only
+after the lease expires. Delivered/failed acknowledgements verify the lease token,
+so a worker that lost ownership cannot overwrite the newer owner's result. Rows
+left `processing` by older versions are recovered after the lease window rather
+than being reset on startup.
+
+`SIGINT` and `SIGTERM` stop new ticks, wait up to `WORKER_SHUTDOWN_TIMEOUT_MS`
+for the active tick, close the pool, and then exit. If the timeout is reached,
+the in-flight lease is left to expire so another worker can recover the job.
+The first signal wins; a second signal does not run shutdown twice. The Docker
+command remains `node dist/worker.js`.
+
+Upload expiry moves pending files to `deleted` and atomically records their
+object keys in `upload_deletion_jobs`. If an uploaded object cannot be recorded
+in the database, the API also queues its key for deletion. Deletion successes
+are recorded, failures use the same exponential backoff pattern, and retries
+continue on later ticks. Deletion is idempotent (a missing object counts as
+success).
+
+Delivery is **at-least-once**, not exactly-once. A crash after a provider accepts
+a message but before the acknowledgement is stored can cause a retry. Webhook
+payloads keep the stable `deliveryId`, custom webhooks also receive an
+`Idempotency-Key`, Twilio requests use `I-Twilio-Idempotency-Token`, and email
+uses a stable `Message-ID`. SMTP, Slack, and Discord incoming webhooks do not
+guarantee provider-side deduplication, so consumers should handle duplicates.
+
+The daily worker cleanup deletes expired pending signups and auth rate limits
+immediately. Authentication challenges are retained for one day after expiry or
+consumption so recently issued reset tokens remain valid; older challenges and
+their expired tokens are removed.
 
 ### Seed an admin on the deployed server
 
@@ -59,7 +120,9 @@ the frontend displays a countdown and disables submission until it expires.
 
 ### Email-verified signup and password reset
 
-Tenant signup now creates a pending account and sends a six-digit code. The
+Tenant signup now creates a pending account and sends a six-digit code. When
+`TURNSTILE_SECRET_KEY` is configured, `POST /v1/auth/signup` also requires a
+valid `Turnstile-Token` header to prevent automated workspace creation. The
 account and workspace are only created after `POST /v1/auth/signup/verify`
 accepts the correct code. Successful verification redirects the web app to
 `/login?signup=complete`; it does not attempt an automatic login.
@@ -88,23 +151,30 @@ user therefore needs the same schema permissions as the migration command.
 
 ### Delivery integrations and confirmations
 
-The form editor supports multiple email, Twilio SMS, Discord, and signed webhook
-rules, including updates to existing forms. See the web app's `/docs/integrations`
-for setup, message placeholders, examples, and signature verification.
+The form editor supports multiple email, Twilio SMS, Slack, Discord, and signed
+webhook rules, including updates to existing forms. See the web app's
+`/docs/integrations` for setup, message placeholders, examples, and signature
+verification.
 
 - `email`: `config.to` or `config.recipientField`; optional `subject` and `template`.
   Custom SMTP adds `smtpHost`, `smtpPort` (465 or 587), `smtpUser`, `from`, and
   `secret` (password). Otherwise the worker uses `SMTP_URL` and `EMAIL_FROM`.
 - `sms`: `config.accountSid`, `from`, `to` or `recipientField`, `template`, and
   `secret` (Twilio Auth Token). Numbers use E.164 international format.
+- `slack`: `config.template` and `secret` (the incoming webhook URL from
+  `hooks.slack.com`). Messages are sent as plain text with Markdown parsing and
+  link previews disabled. Set `ENABLE_SLACK=false` to disable this channel.
 - `discord`: `config.template` and `secret` (the channel webhook URL).
 - `webhook`: `config.url`, optional `template`, and a signing `secret` of at least
   24 characters. The event retains `data` and includes rendered `message` when set.
+  Slack and Discord incoming webhook URLs are translated into their native message
+  formats automatically.
 
 Templates support `{{fieldKey}}`, `{{form.name}}`, `{{submission.id}}`, and
 `{{submission.createdAt}}`. Recipient fields must exist and be required strings.
 Templates are plain text, not HTML or executable expressions. Invalid recipients
-fail delivery. SMS and Discord outputs are truncated at 1,600 and 2,000 characters.
+fail delivery. SMS, Discord, and Slack outputs are truncated at 1,600, 2,000, and
+4,000 characters.
 
 `GET /v1/admin/forms/:publicKey/destinations` returns authorized configuration with
 `hasSecret` flags, never the secret. Update destinations in the normal form PATCH
@@ -144,3 +214,6 @@ applied on backend startup. Deploy this backend together with the frontend.
 accounts are denied. The frontend exposes this inbox as **Form submissions**.
 Messages remain until deleted by a service administrator. No public form key,
 email provider, worker, or tenant destination is needed to receive these messages.
+When `TURNSTILE_SECRET_KEY` is configured, submissions must also include a valid
+`Turnstile-Token` header; the public site key is configured in the frontend as
+`NEXT_PUBLIC_TURNSTILE_SITE_KEY`.
