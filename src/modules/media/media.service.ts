@@ -88,7 +88,7 @@ export function formHasMediaFields(form: Pick<FormRecord, "schema" | "uploadConf
 export function mediaUploadPolicy(form: Pick<FormRecord, "schema" | "uploadConfig">, fallbackMaxFileSizeBytes: number, field?: MediaFieldConfig): MediaUploadPolicy {
   const config = normalizeUploadConfig(form.uploadConfig);
   const legacy = mediaFieldsFromSchema(form.schema, config);
-  const enabled = config.enabled === true || legacy.length > 0;
+  const enabled = config.enabled ?? (legacy.length > 0);
   const configuredBytes = field?.maxSizeMB ? field.maxSizeMB * 1024 * 1024 : (config.maxSizeMB ? config.maxSizeMB * 1024 * 1024 : fallbackMaxFileSizeBytes);
   return {
     enabled,

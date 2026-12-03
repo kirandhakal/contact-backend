@@ -41,6 +41,12 @@ describe("media schema helpers", () => {
     ]);
   });
 
+  it("honors the upload switch and preserves schema-based defaults for older forms", () => {
+    const schema = { properties: { file: { type: "string", format: "uri" } } };
+    expect(mediaUploadPolicy(form(schema), 1024).enabled).toBe(true);
+    expect(mediaUploadPolicy(form(schema, { enabled: false }), 1024).enabled).toBe(false);
+  });
+
   it("normalises and caps tenant upload configuration", () => {
     expect(normalizeUploadConfig({ enabled: true, maxSizeMB: 999, maxFiles: 500, uploadType: "multiple", allowedTypes: " image/* " })).toEqual({
       enabled: true,

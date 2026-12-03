@@ -92,6 +92,8 @@ export interface CreateFormInput {
   successMessage?: string;
   honeypotField?: string;
   schema: JSONSchemaType<unknown> | JsonObject;
+  maxDailySubmissions?: number | null;
+  maxTotalSubmissions?: number | null;
   uploadConfig?: UploadConfig;
   destinations?: DestinationInput[];
 }
@@ -107,6 +109,8 @@ export interface FormRecord {
   honeypotField: string;
   version: number;
   schema: JsonObject;
+  maxDailySubmissions?: number | null;
+  maxTotalSubmissions?: number | null;
   uploadConfig: UploadConfig;
 }
 
@@ -271,7 +275,7 @@ export interface Store {
   managementPage(resource: "forms" | "tenants" | "submissions", query: import("../../modules/management/management.schema.js").ListQuery, publicKey?: string): Promise<import("../../modules/management/management.schema.js").PageResult>;
   analytics(tenantId?: string, from?: string, to?: string): Promise<JsonObject>;
   ready(): Promise<boolean>;
-  createSiteAccount(tenantName: string, email: string, passwordHash: string): Promise<{ tenantId: string }>;
+  createSiteAccount(tenantName: string, email: string, passwordHash: string, limits?: Partial<TenantLimits>): Promise<{ tenantId: string }>;
   checkAuthRateLimit(key: string, windowSeconds: number, max: number, now: Date): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
   startSignupChallenge(input: StartSignupChallengeInput): Promise<AuthChallengeResult>;
   startPasswordResetChallenge(input: StartPasswordResetChallengeInput): Promise<AuthChallengeResult>;
@@ -345,7 +349,7 @@ export interface Store {
   getTenantLimits(tenantId: string): Promise<TenantUsage | null>;
   updateTenantLimits(tenantId: string, limits: TenantLimits): Promise<boolean>;
   getForm(publicKey: string): Promise<FormRecord | null>;
-  updateForm(publicKey: string, input: Partial<Pick<CreateFormInput, "name" | "allowedOrigins" | "successMessage" | "schema" | "destinations" | "uploadConfig">> & { status?: "active" | "disabled" }): Promise<FormRecord | null>;
+  updateForm(publicKey: string, input: Partial<Pick<CreateFormInput, "name" | "allowedOrigins" | "successMessage" | "schema" | "destinations" | "uploadConfig" | "maxDailySubmissions" | "maxTotalSubmissions">> & { status?: "active" | "disabled" }): Promise<FormRecord | null>;
   deleteForm(publicKey: string): Promise<boolean>;
   deleteSubmission(submissionId: string): Promise<boolean>;
   updateSubmission(submissionId: string, payload: JsonObject, status: SubmissionStatus): Promise<boolean>;
