@@ -98,8 +98,8 @@ Set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` (8–256 characters) in
 `/var/www/contact-backend/.env.docker`, then run from that directory:
 
 ```sh
-docker compose --env-file .env.docker run --rm app node dist/db/migrate.js
-docker compose --env-file .env.docker run --rm app node dist/db/seed-admin.js
+docker compose --env-file .env.docker run --rm app node dist/config/migrate.js
+docker compose --env-file .env.docker run --rm app node dist/config/seed-admin.js
 ```
 
 No host `package.json` or Node installation is required. Existing admins are

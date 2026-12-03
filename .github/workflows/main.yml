@@ -115,9 +115,9 @@ jobs:
             export IMAGE IMAGE_TAG
             sudo -n docker compose --env-file .env.docker config >/dev/null
             sudo -n docker compose --env-file .env.docker pull app worker
-            sudo -n docker compose --env-file .env.docker run --rm app node dist/db/migrate.js
+            sudo -n docker compose --env-file .env.docker run --rm app node dist/config/migrate.js
             if [ "$SEED_ADMIN" = "true" ]; then
-              sudo -n docker compose --env-file .env.docker run --rm app node dist/db/seed-admin.js
+              sudo -n docker compose --env-file .env.docker run --rm app node dist/config/seed-admin.js
             fi
             sudo -n docker compose --env-file .env.docker up -d --force-recreate app worker
 
