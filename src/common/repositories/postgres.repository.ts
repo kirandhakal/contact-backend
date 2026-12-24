@@ -1064,6 +1064,10 @@ export class PostgresStore implements Store {
     await this.pool.query("delete from admin_sessions where token_hash = $1", [tokenHash]);
   }
 
+  async deleteAdminSessions(adminId: string): Promise<void> {
+    await this.pool.query("delete from admin_sessions where admin_id = $1", [adminId]);
+  }
+
   async getTenantIdForForm(publicKey: string): Promise<string | null> {
     const result = await this.pool.query("select tenant_id from forms where public_key = $1", [publicKey]);
     return result.rowCount ? result.rows[0].tenant_id as string : null;

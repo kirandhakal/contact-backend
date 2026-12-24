@@ -19,7 +19,7 @@ import { registerPostV1AuthForgotPassword } from "./modules/auth/auth.route.js";
 import { registerPostV1AuthForgotPasswordVerify } from "./modules/auth/auth.route.js";
 import { registerPostV1AuthForgotPasswordResend } from "./modules/auth/auth.route.js";
 import { registerPostV1AuthResetPassword } from "./modules/auth/auth.route.js";
-import { registerPostV1AdminLogout } from "./modules/auth/auth.route.js";
+import { registerPostV1AdminLogout, registerPostV1AdminLogoutAll } from "./modules/auth/auth.route.js";
 import { registerGetV1AdminMe } from "./modules/auth/auth.route.js";
 import { registerPostV1AdminConsent } from "./modules/auth/auth.route.js";
 import { registerPostV1AdminUsers } from "./modules/users/users.route.js";
@@ -72,6 +72,7 @@ export function buildApp(config: AppConfig, store: Store, dependencies: AppDepen
   registerPostV1AuthForgotPasswordResend(context);
   registerPostV1AuthResetPassword(context);
   registerPostV1AdminLogout(context);
+  registerPostV1AdminLogoutAll(context);
   registerGetV1AdminMe(context);
   registerPostV1AdminConsent(context);
   registerPostV1AdminUsers(context);

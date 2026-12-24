@@ -285,6 +285,7 @@ class MemoryStore implements Store {
     return [...this.admins.values()].find((admin) => admin.id === this.sessions.get(tokenHash)) ?? null;
   }
   async deleteAdminSession(tokenHash: string) { this.sessions.delete(tokenHash); }
+  async deleteAdminSessions(adminId: string) { for (const [token, id] of this.sessions) if (id === adminId) this.sessions.delete(token); }
   async updateAdminPassword(adminId: string, passwordHash: string) {
     const admin = [...this.admins.values()].find((item) => item.id === adminId);
     if (admin) admin.passwordHash = passwordHash;
@@ -605,6 +606,25 @@ describe("contact form API", () => {
     const own = await app.inject({ method: "POST", url: "/v1/admin/password", headers: { cookie: newLogin.headers["set-cookie"] as string, origin: config.PUBLIC_BASE_URL }, payload: { currentPassword: "replacement-password", newPassword: "another-long-password" } });
     expect(own.statusCode).toBe(200);
     expect((await app.inject({ url: "/v1/admin/me", headers: { cookie: newLogin.headers["set-cookie"] as string } })).statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("revokes every session for the signed-in account only", async () => {
+    const store = new MemoryStore(); const app = makeApp(store);
+    const service = { authorization: `Bearer ${config.ADMIN_API_KEY}` };
+    await app.inject({ method: "POST", url: "/v1/admin/tenants", headers: service, payload: { name: "First", email: "first@example.com", password: "first-password" } });
+    await app.inject({ method: "POST", url: "/v1/admin/tenants", headers: service, payload: { name: "Second", email: "second@example.com", password: "second-password" } });
+    const login = async (email: string, password: string) => app.inject({ method: "POST", url: "/v1/admin/login", headers: { origin: config.PUBLIC_BASE_URL }, payload: { email, password } });
+    const first = await login("first@example.com", "first-password");
+    const firstAgain = await login("first@example.com", "first-password");
+    const second = await login("second@example.com", "second-password");
+    const cookie = first.headers["set-cookie"] as string;
+    const revoke = await app.inject({ method: "POST", url: "/v1/admin/logout-all", headers: { cookie, origin: config.PUBLIC_BASE_URL }, payload: {} });
+    expect(revoke.statusCode).toBe(200);
+    expect(revoke.headers["set-cookie"]).toContain("Max-Age=0");
+    expect((await app.inject({ url: "/v1/admin/me", headers: { cookie } })).statusCode).toBe(401);
+    expect((await app.inject({ url: "/v1/admin/me", headers: { cookie: firstAgain.headers["set-cookie"] as string } })).statusCode).toBe(401);
+    expect((await app.inject({ url: "/v1/admin/me", headers: { cookie: second.headers["set-cookie"] as string } })).statusCode).toBe(200);
     await app.close();
   });
 
