@@ -2,14 +2,13 @@ import { hashPassword } from "../modules/auth/auth.service.js";
 import { getConfig } from "./env.js";
 import { PostgresStore } from "../common/repositories/postgres.repository.js";
 
-const email = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
-const password = process.env.SEED_ADMIN_PASSWORD;
-
 async function main() {
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || !password || password.length < 8 || password.length > 256) {
+  const config = getConfig();
+  const email = config.SEED_ADMIN_EMAIL?.trim().toLowerCase();
+  const password = config.SEED_ADMIN_PASSWORD;
+  if (!email || !password) {
     throw new Error("Set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD (8–256 characters) before seeding an administrator.");
   }
-  const config = getConfig();
   const store = new PostgresStore(config.DATABASE_URL, config.DATA_ENCRYPTION_KEY);
   try {
     const existing = await store.getAdminByEmail(email);

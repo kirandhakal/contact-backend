@@ -15,6 +15,8 @@ const EnvSchema = z.object({
   PORT: z.coerce.number().int().positive().default(3100),
   DATABASE_URL: z.string().default("postgres://forms:forms@localhost:5432/forms"),
   ADMIN_API_KEY: z.string().min(24),
+  SEED_ADMIN_EMAIL: z.preprocess((value) => value === "" ? undefined : value, z.string().email().max(254).optional()),
+  SEED_ADMIN_PASSWORD: z.preprocess((value) => value === "" ? undefined : value, z.string().min(8).max(256).optional()),
   DATA_ENCRYPTION_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/),
   OTP_HMAC_KEY: z.preprocess((value) => value === "" ? undefined : value, z.string().regex(/^[a-fA-F0-9]{64}$/).optional()),
   OTP_SEND_TO_DISCORD: z.preprocess(boolFromEnv, z.boolean().default(false)),

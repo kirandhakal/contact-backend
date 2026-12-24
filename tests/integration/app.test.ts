@@ -564,6 +564,23 @@ describe("contact form API", () => {
     expect((await app.inject({ method: "POST", url: "/v1/admin/login", headers, payload: { email: "other@example.com", password: "long-valid-password" } })).statusCode).toBe(200);
     await app.close();
   });
+  it("authenticates the env-configured seed sudo credential and bootstraps its admin account", async () => {
+    const envConfig = { ...config, SEED_ADMIN_EMAIL: "env-sudo@example.com", SEED_ADMIN_PASSWORD: "env-sudo-password" } as any;
+    const store = new MemoryStore();
+    const app = buildApp(envConfig, store);
+    const headers = { origin: config.PUBLIC_BASE_URL };
+    const tenantPortal = await app.inject({ method: "POST", url: "/v1/admin/login", headers,
+      payload: { email: "env-sudo@example.com", password: "env-sudo-password", portal: "tenant" } });
+    expect(tenantPortal.statusCode).toBe(401);
+    const login = await app.inject({ method: "POST", url: "/v1/admin/login", headers,
+      payload: { email: "env-sudo@example.com", password: "env-sudo-password", portal: "admin" } });
+    expect(login.statusCode).toBe(200);
+    expect(login.json()).toMatchObject({ email: "env-sudo@example.com", role: "sudo" });
+    const me = await app.inject({ url: "/v1/admin/me", headers: { cookie: login.headers["set-cookie"] as string } });
+    expect(me.statusCode).toBe(200);
+    expect(me.json()).toMatchObject({ email: "env-sudo@example.com", role: "sudo" });
+    await app.close();
+  });
   it("paginates forms, rejects invalid filters, and keeps tenant analytics scoped", async () => {
     const store = new MemoryStore();
     const { app, body } = await createTestForm(store);
