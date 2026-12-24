@@ -409,7 +409,7 @@ app.post<{ Params: { tenantId: string } }>("/v1/admin/tenants/:tenantId/password
 }
 
 export function registerPostV1AdminLogin(context: AppContext) {
-const { config, store, dependencies, checkLogin, hashSessionToken, newSessionToken, verifyPassword, problem, assertPlainObject, app, now, authTrafficLimiter, dummyPasswordHash, sameOrigin } = context;
+const { config, store, dependencies, checkLogin, hashSessionToken, newSessionToken, hashPassword, verifyPassword, constantTimeEqual, problem, assertPlainObject, app, now, authTrafficLimiter, dummyPasswordHash, sameOrigin } = context;
 app.post("/v1/admin/login", async (request, reply) => {
     if (!sameOrigin(request)) return problem(reply, 403, "Forbidden", "Use the hosted admin page.");
     const limit = authTrafficLimiter.check(request.ip);
@@ -420,11 +420,18 @@ app.post("/v1/admin/login", async (request, reply) => {
       ![undefined, true, false].includes(request.body.rememberMe as boolean | undefined)) return problem(reply, 400, "Invalid request", "Email and password are required.");
     const email = request.body.email.trim().toLowerCase();
     if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !request.body.password || request.body.password.length > 256) return problem(reply, 400, "Invalid request", "Invalid credentials.");
-    const admin = await store.getAdminByEmail(email);
     const portal = request.body.portal;
     const password = request.body.password;
+    const seedEmail = config.SEED_ADMIN_EMAIL?.trim().toLowerCase();
+    const seedPassword = config.SEED_ADMIN_PASSWORD;
+    const isSeedAdmin = !!seedEmail && !!seedPassword && constantTimeEqual(email, seedEmail) && constantTimeEqual(password, seedPassword);
+    let admin = await store.getAdminByEmail(email);
+    if (isSeedAdmin && !admin) {
+      await store.createAdmin(email, await hashPassword(password), "sudo", null);
+      admin = await store.getAdminByEmail(email);
+    }
     const result = await store.withLoginState(hashSessionToken(email), (state) => checkLogin(state, async () => {
-      const matches = await verifyPassword(password, admin?.passwordHash ?? await dummyPasswordHash);
+      const matches = isSeedAdmin || await verifyPassword(password, admin?.passwordHash ?? await dummyPasswordHash);
       const isStaff = admin?.role === "sudo" || admin?.role === "super";
       return !!admin && matches && !(portal === "admin" && !isStaff) && !(portal === "tenant" && isStaff);
     }));
