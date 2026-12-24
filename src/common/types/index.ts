@@ -343,6 +343,7 @@ export interface Store {
   createAdminSession(adminId: string, tokenHash: string, expiresAt: Date): Promise<void>;
   getAdminBySession(tokenHash: string): Promise<Omit<AdminRecord, "passwordHash"> | null>;
   deleteAdminSession(tokenHash: string): Promise<void>;
+  deleteAdminSessions(adminId: string): Promise<void>;
   updateAdminPassword(adminId: string, passwordHash: string): Promise<void>;
   createTenant(name: string): Promise<string>;
   listTenants(): Promise<TenantSummary[]>;

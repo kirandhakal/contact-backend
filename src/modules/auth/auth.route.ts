@@ -315,6 +315,18 @@ app.post("/v1/admin/logout", async (request, reply) => {
   });
 }
 
+export function registerPostV1AdminLogoutAll(context: AppContext) {
+const { store, problem, app, adminFor, sameOrigin } = context;
+app.post("/v1/admin/logout-all", async (request, reply) => {
+    if (!sameOrigin(request)) return problem(reply, 403, "Forbidden", "Invalid origin.");
+    const admin = await adminFor(request);
+    if (!admin || admin.id === "service-key") return problem(reply, 401, "Unauthorized", "Sign in required.");
+    await store.deleteAdminSessions(admin.id);
+    reply.header("Set-Cookie", "contact_admin=; HttpOnly; SameSite=Strict; Path=/v1/admin; Max-Age=0");
+    return { ok: true };
+  });
+}
+
 export function registerGetV1AdminMe(context: AppContext) {
 const { config, store, dependencies, problem, app, adminFor } = context;
 app.get("/v1/admin/me", async (request, reply) => {
